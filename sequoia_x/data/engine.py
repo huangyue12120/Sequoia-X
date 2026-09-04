@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 import pandas as pd
-
+from multiprocessing import get_context
 from sequoia_x.core.config import Settings
 from sequoia_x.core.logger import get_logger
 
@@ -125,10 +125,10 @@ class DataEngine:
 
         logger.info(f"需要更新 {len(tasks)} 只股票，启动多进程并行拉取...")
 
-        n_workers = min(8, len(tasks))
+        n_workers = min(4, len(tasks))
         chunks = [tasks[i::n_workers] for i in range(n_workers)]
 
-        with Pool(n_workers) as pool:
+        with get_context('spawn').Pool(n_workers) as pool:
             batch_results = pool.map(_bs_fetch_batch, chunks)
 
         all_rows = []
