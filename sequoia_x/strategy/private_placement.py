@@ -31,7 +31,7 @@ class PrivatePlacementStrategy(BaseStrategy):
             df = ak.stock_qbzf_em()
         except Exception as exc:
             logger.error(f"PrivatePlacementStrategy 获取定增数据失败：{exc}")
-            return []
+            raise
 
         if df is None or df.empty:
             logger.info("PrivatePlacementStrategy 无定增数据")

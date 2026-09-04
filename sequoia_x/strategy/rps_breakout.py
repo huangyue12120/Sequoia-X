@@ -1,7 +1,9 @@
-import pandas as pd
 import sqlite3
-from sequoia_x.strategy.base import BaseStrategy
+
+import pandas as pd
+
 from sequoia_x.core.logger import get_logger
+from sequoia_x.strategy.base import BaseStrategy
 
 logger = get_logger(__name__)
 
@@ -19,7 +21,7 @@ class RpsBreakoutStrategy(BaseStrategy):
                 df = pd.read_sql("SELECT symbol, date, close, high FROM stock_daily", conn)
         except Exception as exc:
             logger.error(f"读取数据库失败: {exc}")
-            return []
+            raise
 
         if df.empty:
             return []

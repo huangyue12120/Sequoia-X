@@ -7,7 +7,8 @@
 ## 简介 | Introduction
 
 Sequoia-X V2 是面向 A 股市场的量化选股系统，基于现代 Python 工程化标准从零重构。
-系统以 OOP 架构、向量化计算和增量数据更新为核心设计原则，每日收盘后自动选股并推送至飞书群。
+系统以 OOP 架构、向量化计算和增量数据更新为核心设计原则，每日收盘后自动选股并生成统一策略结果。
+逐策略飞书通知默认关闭，可通过 `SEND_RAW_STRATEGY_MESSAGES=true` 显式开启。
 
 数据层使用 [baostock](http://baostock.com)（免费、无需注册、无限流）拉取历史及增量日 K 数据（后复权），
 存储于本地 SQLite，彻底规避东方财富反爬问题。
@@ -17,8 +18,10 @@ Sequoia-X V2 是面向 A 股市场的量化选股系统，基于现代 Python �
 ## 两种运行模式
 
 ```bash
-python main.py               # 日常模式：8进程增量补数据 + 跑策略 + 飞书推送（2~3分钟）
+python main.py               # 日常模式：8进程增量补数据 + 聚合策略结果（2~3分钟）
 python main.py --backfill     # 回填模式：全市场历史K线一次性灌入（约12分钟）
+# 供根项目 adapter 使用的机器结果 spool
+python main.py --strategy-results-output /tmp/strategy_results.json
 ```
 
 ---
@@ -33,6 +36,7 @@ python main.py --backfill     # 回填模式：全市场历史K线一次性灌�
 | **LimitUpShakeout** | 涨停洗盘回踩确认 |
 | **UptrendLimitDown** | 上升趋势中的跌停反包 |
 | **RpsBreakout** | 欧奈尔 RPS 相对强度突破 |
+| **PrivatePlacement** | 最近定向增发公告监控 |
 
 ---
 
@@ -103,6 +107,7 @@ Sequoia-X/
 │   │   ├── limit_up_shakeout.py # 涨停洗盘策略
 │   │   ├── uptrend_limit_down.py # 上升跌停策略
 │   │   └── rps_breakout.py      # RPS 突破策略
+│   ├── export.py                # 聚合策略结果与 source JSON spool
 │   └── notify/
 │       └── feishu.py            # 飞书 Webhook 推送
 └── tests/                       # 属性测试（hypothesis）
