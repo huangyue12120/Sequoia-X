@@ -1,0 +1,68 @@
+name: Sync fork branch from upstream
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-sync-sequoia-x
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: ${{ github.repository == 'huangyue12120/Sequoia-X' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FORK_BRANCH: master
+      UPSTREAM_REPOSITORY: sngyai/Sequoia-X
+      UPSTREAM_BRANCH: master
+    steps:
+      - name: Check out fork branch
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Verify fork remote and fetch upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "${GITHUB_REPOSITORY}" = "huangyue12120/Sequoia-X"
+          origin_url="$(git remote get-url origin)"
+          case "${origin_url}" in
+            *github.com/huangyue12120/Sequoia-X|*github.com/huangyue12120/Sequoia-X.git)
+              ;;
+            *)
+              echo "Refusing to sync: origin is not the huangyue12120/Sequoia-X fork."
+              exit 1
+              ;;
+          esac
+
+          if git remote get-url upstream >/dev/null 2>&1; then
+            git remote set-url upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          else
+            git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          fi
+          git fetch --no-tags --prune upstream "${UPSTREAM_BRANCH}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge upstream without overwriting fork commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch "${FORK_BRANCH}"
+          test "$(git branch --show-current)" = "${FORK_BRANCH}"
+          git merge --no-edit "upstream/${UPSTREAM_BRANCH}"
+
+      - name: Push merged fork branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git push origin "HEAD:${FORK_BRANCH}"
