@@ -1,10 +1,11 @@
 """数据引擎模块：负责 SQLite 行情数据存储与 baostock 增量同步。"""
 
 import sqlite3
+from multiprocessing import get_context
 from pathlib import Path
 
 import pandas as pd
-from multiprocessing import get_context
+
 from sequoia_x.core.config import Settings
 from sequoia_x.core.logger import get_logger
 
@@ -97,7 +98,6 @@ class DataEngine:
     def sync_today_bulk(self) -> int:
         """多进程并行通过 baostock 拉取增量数据（后复权），写入 SQLite。"""
         from datetime import date, timedelta
-        from multiprocessing import Pool
 
         today_str = date.today().strftime("%Y-%m-%d")
 
@@ -128,7 +128,7 @@ class DataEngine:
         n_workers = min(4, len(tasks))
         chunks = [tasks[i::n_workers] for i in range(n_workers)]
 
-        with get_context('spawn').Pool(n_workers) as pool:
+        with get_context("spawn").Pool(n_workers) as pool:
             batch_results = pool.map(_bs_fetch_batch, chunks)
 
         all_rows = []
@@ -139,7 +139,10 @@ class DataEngine:
             logger.info("无新数据（可能非交易日）")
             return 0
 
-        df = pd.DataFrame(all_rows, columns=["symbol", "date", "open", "high", "low", "close", "volume", "turnover"])
+        df = pd.DataFrame(
+            all_rows,
+            columns=["symbol", "date", "open", "high", "low", "close", "volume", "turnover"],
+        )
         for col in ["open", "high", "low", "close", "volume", "turnover"]:
             df[col] = pd.to_numeric(df[col], errors="coerce")
         df = df.dropna(subset=["close"])
@@ -149,7 +152,9 @@ class DataEngine:
         with sqlite3.connect(self.db_path) as conn:
             for d in df["date"].unique().tolist():
                 conn.execute("DELETE FROM stock_daily WHERE date = ?", (d,))
-            df.to_sql("stock_daily", conn, if_exists="append", index=False, method="multi", chunksize=500)
+            df.to_sql(
+                "stock_daily", conn, if_exists="append", index=False, method="multi", chunksize=500
+            )
             conn.commit()
 
         logger.info(f"sync_today_bulk: 写入 {count} 条数据")

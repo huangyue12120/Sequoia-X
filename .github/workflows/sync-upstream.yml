@@ -36,7 +36,7 @@ jobs:
           test "${GITHUB_REPOSITORY}" = "huangyue12120/Sequoia-X"
           origin_url="$(git remote get-url origin)"
           case "${origin_url}" in
-            *github.com/huangyue12120/Sequoia-X|*github.com/huangyue12120/Sequoia-X.git)
+            https://github.com/huangyue12120/Sequoia-X|https://github.com/huangyue12120/Sequoia-X.git)
               ;;
             *)
               echo "Refusing to sync: origin is not the huangyue12120/Sequoia-X fork."
