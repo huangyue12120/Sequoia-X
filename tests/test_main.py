@@ -100,3 +100,43 @@ def test_main_notify_only_reads_spool_and_honors_enabled_switch(tmp_path: Path) 
     engine_factory.assert_not_called()
     notifier_factory.assert_called_once_with(settings)
     send_notifications.assert_called_once_with(aggregate, notifier_factory.return_value)
+
+
+def test_sync_only_does_not_construct_strategies_or_notifier() -> None:
+    engine = MagicMock()
+    with (
+        patch.object(main_module, "get_settings", return_value=_settings(send_raw=True)),
+        patch.object(main_module, "DataEngine", return_value=engine),
+        patch.object(main_module, "build_strategies") as strategies,
+        patch.object(main_module, "FeishuNotifier") as notifier,
+        patch.object(sys, "argv", ["main.py", "--sync-only"]),
+    ):
+        main_module.main()
+    engine.sync_today_bulk.assert_called_once_with()
+    strategies.assert_not_called()
+    notifier.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "mode", ["--backfill", "--strategy-results-output", "--notify-raw-strategy-results"]
+)
+def test_sync_only_is_exclusive(mode: str) -> None:
+    arguments = ["main.py", "--sync-only", mode]
+    if mode != "--backfill":
+        arguments.append("unused.json")
+    with patch.object(sys, "argv", arguments), pytest.raises(SystemExit) as error:
+        main_module.main()
+    assert error.value.code == 2
+
+
+def test_sync_only_failure_exits_nonzero() -> None:
+    engine = MagicMock()
+    engine.sync_today_bulk.side_effect = RuntimeError("synthetic failure")
+    with (
+        patch.object(main_module, "get_settings", return_value=_settings()),
+        patch.object(main_module, "DataEngine", return_value=engine),
+        patch.object(sys, "argv", ["main.py", "--sync-only"]),
+        pytest.raises(SystemExit) as error,
+    ):
+        main_module.main()
+    assert error.value.code == 1

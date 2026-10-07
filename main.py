@@ -51,21 +51,23 @@ def build_strategies(engine: DataEngine, settings: Settings) -> list[BaseStrateg
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sequoia-X V2 选股系统")
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
         "--backfill",
         action="store_true",
         help="回填模式：通过 baostock 拉取全市场历史 K 线（约12分钟）",
     )
-    parser.add_argument(
+    modes.add_argument(
         "--strategy-results-output",
         type=Path,
         help="将聚合策略结果写入 source JSON spool（供根项目 adapter 使用）",
     )
-    parser.add_argument(
+    modes.add_argument(
         "--notify-raw-strategy-results",
         type=Path,
         help="仅从已有 source JSON spool 发送逐策略飞书通知",
     )
+    modes.add_argument("--sync-only", action="store_true", help="仅同步行情，不计算策略或发送通知")
     args = parser.parse_args()
 
     try:
@@ -101,6 +103,8 @@ def main() -> None:
         logger.info("开始拉取最新快照...")
         count = engine.sync_today_bulk()
         logger.info(f"快照同步完成，写入 {count} 只股票")
+        if args.sync_only:
+            return
 
         # 4. 策略列表（新增策略在此追加即可）并统一收集结果
         strategies = build_strategies(engine, settings)
