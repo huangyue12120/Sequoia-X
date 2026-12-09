@@ -12,8 +12,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from time import monotonic
 
 from sequoia_x.core.logger import get_logger
+from sequoia_x.data.engine import DataEngine, shanghai_today
+from sequoia_x.data.providers.base import BarRequest, provider_deadline
 from sequoia_x.notify.feishu import FeishuNotifier
 from sequoia_x.strategy.base import BaseStrategy
 
@@ -116,45 +119,32 @@ def _latest_local_close(engine: object, code: str) -> float | None:
     return None
 
 
-def _fetch_latest_closes(codes: Sequence[str]) -> dict[str, float]:
-    """Fetch only missing close values using the source's existing Baostock path."""
-
-    import baostock as bs
-
-    login_result = bs.login()
-    if login_result.error_code != "0":
-        raise StrategyResultsContractError("Baostock login failed while resolving close values")
-
+def _fetch_latest_closes(
+    engine: DataEngine, codes: Sequence[str], end_date: date,
+) -> dict[str, float]:
+    """Resolve missing closes from the active data source through the selected trading day."""
+    start_date = end_date - timedelta(days=30)
     closes: dict[str, float] = {}
-    end_date = date.today().strftime("%Y-%m-%d")
-    start_date = (date.today() - timedelta(days=30)).strftime("%Y-%m-%d")
-    try:
-        for code in codes:
-            prefix = "sh" if code.startswith(("6", "9")) else "sz"
-            result = bs.query_history_k_data_plus(
-                f"{prefix}.{code}",
-                "date,close",
-                start_date=start_date,
-                end_date=end_date,
-                frequency="d",
-                adjustflag="1",
-            )
-            if result.error_code != "0":
-                continue
-
-            rows: list[list[str]] = []
-            while result.next():
-                rows.append(result.get_row_data())
-            for row in reversed(rows):
-                try:
-                    close = float(row[1])
-                except (IndexError, TypeError, ValueError):
-                    continue
-                if math.isfinite(close) and close >= 0:
-                    closes[code] = close
-                    break
-    finally:
-        bs.logout()
+    latest_days: dict[str, date] = {}
+    deadline = monotonic() + engine.settings.data_provider_timeout_seconds
+    with provider_deadline(deadline):
+        requests = [
+            BarRequest(instrument, start_date)
+            for code in codes
+            if (instrument := engine.get_instrument(code)) is not None
+        ]
+        if requests:
+            for batch in engine.provider.iter_daily_bars(requests, end_date):
+                for bar in batch:
+                    if (
+                        start_date <= bar.trade_date <= end_date
+                        and bar.volume > 0
+                        and math.isfinite(bar.close)
+                        and bar.close >= 0
+                        and bar.trade_date >= latest_days.get(bar.symbol, start_date)
+                    ):
+                        latest_days[bar.symbol] = bar.trade_date
+                        closes[bar.symbol] = bar.close
     return closes
 
 
@@ -170,7 +160,8 @@ def _default_metadata_resolver(
         if not requested_codes:
             return {}
 
-        names = FeishuNotifier._get_stock_names(requested_codes)
+        notifier = FeishuNotifier(engine.settings, engine=engine)
+        names = notifier._get_stock_names(requested_codes)
         local_closes = {
             code: close
             for code in requested_codes
@@ -178,7 +169,8 @@ def _default_metadata_resolver(
         }
         missing_close_codes = [code for code in requested_codes if code not in local_closes]
         if missing_close_codes:
-            local_closes.update(_fetch_latest_closes(missing_close_codes))
+            end_date = engine.trade_date if engine.trade_date is not None else shanghai_today()
+            local_closes.update(_fetch_latest_closes(engine, missing_close_codes, end_date))
 
         resolved: dict[str, StockMetadata] = {}
         for code in requested_codes:
@@ -368,6 +360,8 @@ def read_strategy_results_spool(path: Path) -> dict[str, object]:
 def send_raw_strategy_notifications(
     strategy_results: Mapping[str, object],
     notifier: FeishuNotifier,
+    *,
+    private_placement_notifier: FeishuNotifier | None = None,
 ) -> None:
     """Send only completed non-empty selections through the legacy human channel."""
 
@@ -394,8 +388,11 @@ def send_raw_strategy_notifications(
         webhook_key = raw_strategy.get("webhook_key")
         if not isinstance(strategy_name, str) or not isinstance(webhook_key, str):
             raise StrategyResultsContractError("notification strategy metadata is incomplete")
+        target = notifier
+        if private_placement_notifier is not None and webhook_key == "private_placement":
+            target = private_placement_notifier
         try:
-            notifier.send(
+            target.send(
                 symbols=symbols,
                 strategy_name=strategy_name,
                 webhook_key=webhook_key,
