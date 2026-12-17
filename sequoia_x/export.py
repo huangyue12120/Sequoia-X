@@ -164,13 +164,17 @@ def _default_metadata_resolver(
     if not strategies or not hasattr(strategies[0], "engine"):
         raise StrategyResultsContractError("default metadata resolution requires a strategy engine")
     engine = strategies[0].engine
+    settings = getattr(strategies[0], "settings", None)
+    if settings is None:
+        raise StrategyResultsContractError("default metadata resolution requires strategy settings")
+    notifier = FeishuNotifier(settings, engine=engine)
 
     def resolve(codes: Sequence[str]) -> Mapping[str, StockMetadata]:
         requested_codes = list(codes)
         if not requested_codes:
             return {}
 
-        names = FeishuNotifier._get_stock_names(requested_codes)
+        names = notifier._get_stock_names(requested_codes)
         local_closes = {
             code: close
             for code in requested_codes
