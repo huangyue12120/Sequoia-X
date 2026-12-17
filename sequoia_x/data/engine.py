@@ -143,6 +143,19 @@ class DataEngine:
                 (self.source,),
             )
             conn.execute(_CREATE_DAILY)
+            existing_columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(stock_daily)")
+            }
+            for column, definition in {
+                "open": "REAL",
+                "high": "REAL",
+                "low": "REAL",
+                "close": "REAL",
+                "volume": "REAL",
+                "turnover": "REAL",
+            }.items():
+                if column not in existing_columns:
+                    conn.execute(f"ALTER TABLE stock_daily ADD COLUMN {column} {definition}")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_symbol_date ON stock_daily (symbol, date)"
             )

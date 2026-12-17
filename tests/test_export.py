@@ -1,11 +1,13 @@
 import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
-from types import ModuleType
-from unittest.mock import patch
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 
+from sequoia_x.data.providers.base import BarRequest, DailyBar, Instrument
 from sequoia_x.export import (
     EXPECTED_STRATEGIES,
     StockMetadata,
@@ -98,6 +100,37 @@ def test_collector_runs_all_seven_then_resolves_metadata_and_keeps_empty_success
         "name": "贵州茅台",
         "close": 1500.0,
     }
+
+
+def test_default_metadata_uses_active_provider_and_selected_trading_day() -> None:
+    selected_day = date(2026, 12, 7)
+    instrument = Instrument("600519", "SH", "贵州茅台")
+    provider = Mock()
+    provider.iter_daily_bars.return_value = [
+        [
+            DailyBar("600519", selected_day + timedelta(days=1), 3, 3, 3, 3, 100, 300),
+            DailyBar("600519", selected_day, 2, 2, 2, 2, 100, 200),
+            DailyBar("600519", selected_day - timedelta(days=1), 1, 1, 1, 1, 100, 100),
+        ]
+    ]
+    strategies = [_fake_strategy(name, ["600519"]) for name in EXPECTED_STRATEGIES]
+    strategies[0].engine = SimpleNamespace(
+        settings=SimpleNamespace(data_provider_timeout_seconds=240),
+        trade_date=selected_day,
+        provider=provider,
+        get_instrument=Mock(return_value=instrument),
+        get_ohlcv=Mock(return_value=None),
+    )
+
+    results = collect_strategy_results(strategies)
+
+    provider.iter_daily_bars.assert_called_once_with(
+        [BarRequest(instrument, selected_day - timedelta(days=30))],
+        selected_day,
+    )
+    assert results["strategies"][0]["selected"] == [
+        {"code": "600519", "name": "贵州茅台", "close": 2}
+    ]
 
 
 def test_collector_records_one_strategy_failure_and_continues() -> None:

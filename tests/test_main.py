@@ -83,7 +83,7 @@ def test_main_writes_aggregated_spool_without_raw_notification(tmp_path: Path) -
 
     with (
         patch.object(main_module, "get_settings", return_value=settings),
-        patch.object(main_module, "DataEngine", return_value=engine) as engine_factory,
+        patch.object(main_module, "select_daily_engine", return_value=engine) as select_engine,
         patch.object(main_module, "build_strategies", return_value=strategies),
         patch.object(main_module, "collect_strategy_results", return_value=aggregate),
         patch.object(main_module, "write_strategy_results_spool") as write_spool,
@@ -92,7 +92,7 @@ def test_main_writes_aggregated_spool_without_raw_notification(tmp_path: Path) -
     ):
         main_module.main()
 
-    engine_factory.assert_called_once_with(settings)
+    select_engine.assert_called_once_with(settings, only=settings.data_provider)
     write_spool.assert_called_once_with(output, aggregate)
     send_notifications.assert_not_called()
 
@@ -118,16 +118,16 @@ def test_main_notify_only_reads_spool_and_honors_enabled_switch(tmp_path: Path) 
 
 
 def test_sync_only_does_not_construct_strategies_or_notifier() -> None:
-    engine = MagicMock()
+    settings = _settings(send_raw=True)
     with (
-        patch.object(main_module, "get_settings", return_value=_settings(send_raw=True)),
-        patch.object(main_module, "DataEngine", return_value=engine),
+        patch.object(main_module, "get_settings", return_value=settings),
+        patch.object(main_module, "select_daily_engine") as select_engine,
         patch.object(main_module, "build_strategies") as strategies,
         patch.object(main_module, "FeishuNotifier") as notifier,
         patch.object(sys, "argv", ["main.py", "--sync-only"]),
     ):
         main_module.main()
-    engine.sync_today_bulk.assert_called_once_with()
+    select_engine.assert_called_once_with(settings, only="tickflow")
     strategies.assert_not_called()
     notifier.assert_not_called()
 
@@ -145,11 +145,9 @@ def test_sync_only_is_exclusive(mode: str) -> None:
 
 
 def test_sync_only_failure_exits_nonzero() -> None:
-    engine = MagicMock()
-    engine.sync_today_bulk.side_effect = RuntimeError("synthetic failure")
     with (
         patch.object(main_module, "get_settings", return_value=_settings()),
-        patch.object(main_module, "DataEngine", return_value=engine),
+        patch.object(main_module, "select_daily_engine", side_effect=RuntimeError("synthetic failure")),
         patch.object(sys, "argv", ["main.py", "--sync-only"]),
         pytest.raises(SystemExit) as error,
     ):

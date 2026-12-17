@@ -50,8 +50,11 @@ def _run_daily(
     *,
     output_path: Path | None = None,
 ) -> dict[str, object] | None:
-    engine = select_daily_engine(settings)
+    only = settings.data_provider if output_path is not None else None
+    engine = select_daily_engine(settings, only=only)
     if engine is None:
+        if output_path is not None:
+            raise ProviderError("休市，无法生成完整策略结果")
         return None
     strategy_results = collect_strategy_results(build_strategies(engine, settings))
     if output_path is not None:
@@ -59,7 +62,11 @@ def _run_daily(
         logger.info("策略结果已写入 source JSON spool")
     elif settings.send_raw_strategy_messages:
         send_raw_strategy_notifications(
-            strategy_results, FeishuNotifier(settings, engine=engine)
+            strategy_results,
+            FeishuNotifier(settings, engine=engine),
+            private_placement_notifier=FeishuNotifier(
+                settings, engine=engine, show_market_source=False
+            ),
         )
     else:
         logger.info("SEND_RAW_STRATEGY_MESSAGES=false，跳过原始飞书通知")
@@ -106,7 +113,7 @@ def main() -> None:
                 logger.info("SEND_RAW_STRATEGY_MESSAGES=false，跳过原始飞书通知")
             return
 
-        if args.backfill or args.sync_only:
+        if args.backfill or args.sync_only or args.strategy_results_output is not None:
             source = settings.data_provider if args.data_provider is None else args.data_provider
             enabled = [source]
         else:

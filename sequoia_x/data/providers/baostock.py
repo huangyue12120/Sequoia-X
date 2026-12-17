@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import date
 from math import isfinite
-from multiprocessing import Pool
+from multiprocessing import get_context
 from multiprocessing import TimeoutError as PoolTimeout
 from multiprocessing.util import Finalize
 from threading import Lock
@@ -30,6 +30,8 @@ from .base import (
 
 logger = get_logger(__name__)
 _IDLE_TIMEOUT = 10
+_MAX_SYNC_WORKERS = 4
+Pool = get_context("spawn").Pool
 _REQUEST_TIMEOUT = 45
 _SESSION_LOCK = Lock()  # SDK 在模块级保存当前连接。
 _RECONNECT_INTERVAL = 200
@@ -226,15 +228,19 @@ class BaoStockProvider:
     def iter_daily_bars(
         self, requests: list[BarRequest], end_date: date
     ) -> Iterator[list[DailyBar]]:
-        # 新股、积压历史和日常增量可以同时存在。短区间沿用最多 8 个独立进程。
+        # 日常短区间使用 fork 原有的 spawn 模式及 4 个进程上限，请求积压历史时串行。
         short, history = [], []
         for request in requests:
             if (end_date - request.start_date).days <= 10:
                 short.append(request)
             else:
                 history.append(request)
-        if len(short) >= 8:
-            with Pool(8, initializer=_open_worker_session, maxtasksperchild=_RECONNECT_INTERVAL) as pool:
+        if len(short) >= _MAX_SYNC_WORKERS:
+            with Pool(
+                _MAX_SYNC_WORKERS,
+                initializer=_open_worker_session,
+                maxtasksperchild=_RECONNECT_INTERVAL,
+            ) as pool:
                 results = pool.imap_unordered(_worker_bars, ((req, end_date) for req in short))
                 pool.close()
                 for _ in short:
